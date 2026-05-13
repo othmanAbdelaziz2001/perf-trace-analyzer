@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>React Native Perf Trace Analyzer</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0f1117; --surface: #1e293b; --surface2: #0f172a;
+  --border: #334155; --border2: #1e293b;
+  --text: #e2e8f0; --muted: #64748b; --subtle: #94a3b8;
+  --rn: #3b82f6; --app: #10b981; --lib: #f59e0b;
+  --nav: #ec4899; --native: #6b7280;
+  --red: #ef4444; --amber: #f59e0b; --indigo: #6366f1; --green: #10b981;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mono: 'SF Mono', 'Fira Code', monospace;
+}
+body { font-family: var(--font); background: var(--bg); color: var(--text); min-height: 100vh; }
+a { color: var(--indigo); }
+
+/* ── Upload screen ── */
+#upload-screen {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100vh; gap: 32px; padding: 40px;
+}
+.logo { font-size: 2.2rem; font-weight: 800; letter-spacing: -1px; color: var(--text); }
+.logo span { color: var(--indigo); }
+.tagline { color: var(--muted); font-size: 0.9rem; }
+.drop-zone {
+  width: 100%; max-width: 560px;
+  border: 2px dashed var(--border); border-radius: 16px;
+  padding: 64px 40px; text-align: center; cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+  background: var(--surface2);
+}
+.drop-zone:hover, .drop-zone.dragover {
+  border-color: var(--indigo); background: #1e1b4b22;
+}
+.drop-zone input { display: none; }
+.drop-icon { font-size: 3rem; margin-bottom: 16px; }
+.drop-title { font-size: 1.1rem; font-weight: 600; color: var(--text); margin-bottom: 8px; }
+.drop-sub { font-size: 0.8rem; color: var(--muted); }
+.btn-upload {
+  display: inline-block; margin-top: 20px; padding: 10px 28px;
+  background: var(--indigo); color: #fff; border: none; border-radius: 8px;
+  font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: opacity 0.15s;
+}
+.btn-upload:hover { opacity: 0.85; }
+.upload-hint { color: var(--muted); font-size: 0.75rem; }
+
+/* ── Progress ── */
+#progress-screen {
+  display: none; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100vh; gap: 20px;
+}
+.spinner {
+  width: 48px; height: 48px; border: 3px solid var(--border);
+  border-top-color: var(--indigo); border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.progress-label { color: var(--subtle); font-size: 0.9rem; }
+
+/* ── Report screen ── */
+#report-screen { display: none; }
+header {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface2) 100%);
+  border-bottom: 1px solid var(--border); padding: 20px 32px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+header h1 { font-size: 1.2rem; font-weight: 700; letter-spacing: -0.3px; }
+header p { color: var(--muted); font-size: 0.75rem; margin-top: 3px; }
+.btn-new {
+  padding: 8px 18px; background: none; border: 1px solid var(--border);
+  color: var(--subtle); border-radius: 7px; font-size: 0.8rem; cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-new:hover { border-color: var(--indigo); color: var(--indigo); }
+
+/* Metric cards */
+.metrics-row {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+  padding: 20px 32px 0;
+}
+.mc {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 18px 20px;
+}
+.mc .lbl { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-bottom: 6px; }
+.mc .val { font-size: 1.8rem; font-weight: 700; line-height: 1; }
+.mc .sub { font-size: 0.7rem; color: var(--subtle); margin-top: 4px; }
+.mc.red { border-color: var(--red); } .mc.red .val { color: var(--red); }
+.mc.amber { border-color: var(--amber); } .mc.amber .val { color: var(--amber); }
+.mc.green { border-color: var(--green); } .mc.green .val { color: var(--green); }
+.mc.indigo { border-color: var(--indigo); } .mc.indigo .val { color: var(--indigo); }
+
+/* Tabs */
+nav.tabs {
+  display: flex; gap: 2px; padding: 20px 32px 0;
+  border-bottom: 1px solid var(--border2);
+}
+nav.tabs button {
+  background: none; border: none; color: var(--muted);
+  font-size: 0.8rem; font-weight: 500; padding: 9px 16px;
+  border-radius: 8px 8px 0 0; cursor: pointer; transition: all 0.15s;
+  border-bottom: 2px solid transparent;
+}
+nav.tabs button.active { color: var(--indigo); border-bottom-color: var(--indigo); background: #1e1b4b22; }
+nav.tabs button:hover:not(.active) { color: var(--subtle); background: #1e293b44; }
+
+.tab-pane { display: none; padding: 24px 32px; }
+.tab-pane.active { display: block; }
+
+/* Bar charts */
+.section-title {
+  font-size: 0.75rem; font-weight: 600; color: var(--subtle);
+  text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 14px;
+}
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.bar-lbl {
+  width: 240px; min-width: 240px; font-size: 0.72rem; color: #cbd5e1;
+  text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bar-wrap { flex: 1; background: var(--border2); border-radius: 4px; height: 20px; }
+.bar-fill {
+  height: 100%; border-radius: 4px;
+  display: flex; align-items: center; padding-left: 7px;
+  font-size: 0.65rem; font-weight: 600; color: #fff; white-space: nowrap;
+  transition: width 0.5s ease;
+}
+.bf-rn    { background: linear-gradient(90deg,#3b82f6,#1d4ed8); }
+.bf-app   { background: linear-gradient(90deg,#10b981,#059669); }
+.bf-lib   { background: linear-gradient(90deg,#f59e0b,#d97706); }
+.bf-nav   { background: linear-gradient(90deg,#ec4899,#be185d); }
+.bf-native{ background: linear-gradient(90deg,#6b7280,#374151); }
+.bf-red   { background: linear-gradient(90deg,#ef4444,#b91c1c); }
+.bf-amber { background: linear-gradient(90deg,#f59e0b,#b45309); }
+
+/* Badges */
+.badge {
+  display: inline-block; font-size: 0.58rem; font-weight: 700;
+  padding: 1px 5px; border-radius: 3px; margin-left: 5px;
+  text-transform: uppercase; letter-spacing: 0.5px; vertical-align: middle;
+}
+.b-rn     { background:#1d4ed822; color:#60a5fa; border:1px solid #1d4ed8; }
+.b-app    { background:#05966922; color:#34d399; border:1px solid #059669; }
+.b-lib    { background:#d9770622; color:#fbbf24; border:1px solid #d97706; }
+.b-nav    { background:#be185d22; color:#f472b6; border:1px solid #be185d; }
+.b-native { background:#37415122; color:#9ca3af; border:1px solid #374151; }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+th { text-align:left; padding:9px 12px; color:var(--muted); font-size:0.65rem; text-transform:uppercase; letter-spacing:0.5px; border-bottom:1px solid var(--border2); }
+td { padding:8px 12px; border-bottom:1px solid #1a2234; color:#cbd5e1; font-family: var(--mono); }
+tr:hover td { background: #1e293b33; }
+.pill {
+  display: inline-block; padding: 1px 7px; border-radius: 99px;
+  font-size: 0.62rem; font-weight: 700; font-family: var(--font);
+}
+.pill-red    { background:#7f1d1d44; color:#f87171; border:1px solid #7f1d1d; }
+.pill-amber  { background:#78350f44; color:#fbbf24; border:1px solid #78350f; }
+.pill-green  { background:#05966944; color:#34d399; border:1px solid #059669; }
+.pill-blue   { background:#1e3a8a44; color:#60a5fa; border:1px solid #1e3a8a; }
+
+/* Insights */
+.insights-grid { display: grid; grid-template-columns: repeat(2,1fr); gap: 14px; }
+.insight-card {
+  border-radius: 12px; padding: 18px 20px; border-left: 4px solid;
+}
+.insight-card.critical { background:#1f0a0a; border-color:var(--red); }
+.insight-card.warning  { background:#1a1200; border-color:var(--amber); }
+.insight-card.info     { background:#0a0e1a; border-color:var(--indigo); }
+.insight-sev {
+  font-size: 0.62rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; margin-bottom: 7px;
+}
+.insight-card.critical .insight-sev { color: var(--red); }
+.insight-card.warning  .insight-sev { color: var(--amber); }
+.insight-card.info     .insight-sev { color: var(--indigo); }
+.insight-title { font-size: 0.85rem; font-weight: 700; color: var(--text); margin-bottom: 8px; line-height: 1.4; }
+.insight-body  { font-size: 0.76rem; color: var(--subtle); line-height: 1.65; }
+.insight-body code { background: #0f1117; padding: 1px 5px; border-radius: 3px; font-family: var(--mono); color: #a5b4fc; }
+.insight-body strong { color: var(--text); }
+.insight-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.insight-pill {
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 4px; padding: 2px 8px; font-size: 0.66rem;
+  font-weight: 600; color: var(--text); font-family: var(--mono);
+}
+
+/* Gaps table */
+.gap-blocked { color: var(--red); font-weight: 600; }
+.gap-native  { color: var(--green); }
+
+/* Spacer */
+.spacer { height: 24px; }
+
+/* Responsive */
+@media (max-width: 900px) {
+  .two-col { grid-template-columns: 1fr; }
+  .insights-grid { grid-template-columns: 1fr; }
+  .metrics-row { grid-template-columns: repeat(2,1fr); }
+  .bar-lbl { width: 160px; min-width: 160px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ── Upload ── -->
+<div id="upload-screen">
+  <div>
+    <div class="logo">⚡ Perf<span>Trace</span></div>
+    <div class="tagline">React Native CPU Profile Analyzer</div>
+  </div>
+  <div class="drop-zone" id="drop-zone">
+    <input type="file" id="file-input" accept=".json">
+    <div class="drop-icon">📂</div>
+    <div class="drop-title">Drop your trace file here</div>
+    <div class="drop-sub">or click to browse</div>
+    <button class="btn-upload" onclick="document.getElementById('file-input').click()">Choose file</button>
+  </div>
+  <div class="upload-hint">Supports Chrome/RN CPU profiler .json · No data leaves your machine</div>
+</div>
+
+<!-- ── Progress ── -->
+<div id="progress-screen">
+  <div class="spinner"></div>
+  <div class="progress-label" id="progress-label">Parsing trace…</div>
+</div>
+
+<!-- ── Report ── -->
+<div id="report-screen">
+  <header>
+    <div>
+      <h1 id="report-title">Performance Report</h1>
+      <p id="report-sub"></p>
+    </div>
+    <button class="btn-new" onclick="resetToUpload()">← New trace</button>
+  </header>
+
+  <div class="metrics-row" id="metrics-row"></div>
+
+  <nav class="tabs">
+    <button class="active" onclick="showTab('total',this)">Total Time</button>
+    <button onclick="showTab('avg',this)">Avg Duration</button>
+    <button onclick="showTab('calls',this)">Call Count</button>
+    <button onclick="showTab('app',this)">App Code</button>
+    <button onclick="showTab('third',this)">Third-Party</button>
+    <button onclick="showTab('gaps',this)">JS Gaps</button>
+    <button onclick="showTab('insights',this)">Insights</button>
+  </nav>
+
+  <div id="tab-total"   class="tab-pane active"></div>
+  <div id="tab-avg"     class="tab-pane"></div>
+  <div id="tab-calls"   class="tab-pane"></div>
+  <div id="tab-app"     class="tab-pane"></div>
+  <div id="tab-third"   class="tab-pane"></div>
+  <div id="tab-gaps"    class="tab-pane"></div>
+  <div id="tab-insights"class="tab-pane"></div>
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+let G = null; // global analysis result
+
+// ── Upload wiring ──────────────────────────────────────────────────────────
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  const f = e.dataTransfer.files[0];
+  if (f) uploadFile(f);
+});
+fileInput.addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) uploadFile(f);
+});
+
+async function uploadFile(file) {
+  show('progress-screen');
+  setProgress('Uploading & parsing trace…');
+
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await fetch('/analyze', { method: 'POST', body: fd });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || 'Server error');
+    }
+    setProgress('Rendering report…');
+    G = await res.json();
+    renderReport(G);
+    show('report-screen');
+  } catch (e) {
+    alert('Error: ' + e.message);
+    show('upload-screen');
+  }
+}
+
+function setProgress(msg) {
+  document.getElementById('progress-label').textContent = msg;
+}
+
+function show(id) {
+  ['upload-screen','progress-screen','report-screen'].forEach(s => {
+    const el = document.getElementById(s);
+    el.style.display = s === id ? (s === 'progress-screen' ? 'flex' : 'block') : 'none';
+  });
+}
+
+function resetToUpload() {
+  G = null;
+  fileInput.value = '';
+  show('upload-screen');
+}
+
+// ── Tab switching ──────────────────────────────────────────────────────────
+function showTab(id, btn) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  btn.classList.add('active');
+}
+
+// ── Render ─────────────────────────────────────────────────────────────────
+function renderReport(d) {
+  document.getElementById('report-title').textContent =
+    '⚡ Performance Report — ' + d.filename;
+  document.getElementById('report-sub').textContent =
+    `${d.meta.total_events.toLocaleString()} events · ${d.meta.total_pairs.toLocaleString()} pairs · analyzed ${new Date().toLocaleDateString()}`;
+
+  renderMetrics(d);
+  renderTotalTime(d);
+  renderAvgDuration(d);
+  renderCallCount(d);
+  renderAppCode(d);
+  renderThirdParty(d);
+  renderGaps(d);
+  renderInsights(d);
+}
+
+// ── Metric Cards ───────────────────────────────────────────────────────────
+function renderMetrics(d) {
+  const m = d.metrics;
+  const cards = [
+    { label: 'Trace Duration', value: m.trace_dur_s + 's', sub: `${d.meta.total_events.toLocaleString()} events`, cls: 'green' },
+    { label: 'Biggest Offender', value: ms(m.biggest_ms), sub: m.biggest_name, cls: 'red' },
+    { label: 'App-Code Total', value: ms(m.app_total_ms), sub: 'non-RN / non-Native', cls: 'amber' },
+    { label: 'JS Thread Idle/Gaps', value: ms(m.idle_total_ms), sub: `${m.gap_count} gaps >100ms · worst ${ms(m.biggest_gap_ms)}`, cls: 'indigo' },
+  ];
+  document.getElementById('metrics-row').innerHTML = cards.map(c => `
+    <div class="mc ${c.cls}">
+      <div class="lbl">${c.label}</div>
+      <div class="val">${c.value}</div>
+      <div class="sub">${c.sub}</div>
+    </div>`).join('');
+}
+
+// ── Total Time tab ─────────────────────────────────────────────────────────
+function renderTotalTime(d) {
+  const rn = d.top20.filter(s => s.badge === 'rn').slice(0, 8);
+  const app = d.top20.filter(s => s.badge !== 'rn').slice(0, 10);
+  const maxRN = rn[0]?.total_ms || 1;
+  const maxApp = app[0]?.total_ms || 1;
+
+  document.getElementById('tab-total').innerHTML = `
+    <div class="two-col">
+      <div>
+        <div class="section-title">React Reconciler — cumulative ms</div>
+        ${rn.map(s => barRow(s, maxRN, 'rn')).join('')}
+      </div>
+      <div>
+        <div class="section-title">App + Library Code — cumulative ms</div>
+        ${app.map(s => barRow(s, maxApp, s.badge)).join('')}
+      </div>
+    </div>`;
+}
+
+// ── Avg Duration tab ───────────────────────────────────────────────────────
+function renderAvgDuration(d) {
+  const max = d.slowest_avg[0]?.avg_ms || 1;
+  document.getElementById('tab-avg').innerHTML = `
+    <div class="section-title">Slowest avg per-call (min 3 calls) — <span style="color:var(--red)">red >50ms</span> · <span style="color:var(--amber)">amber 20–50ms</span></div>
+    ${d.slowest_avg.map(s => {
+      const cls = s.avg_ms > 50 ? 'red' : s.avg_ms > 20 ? 'amber' : s.badge;
+      return barRow(s, max, cls, 'avg');
+    }).join('')}`;
+}
+
+// ── Call Count tab ─────────────────────────────────────────────────────────
+function renderCallCount(d) {
+  const max = d.freq[0]?.count || 1;
+  document.getElementById('tab-calls').innerHTML = `
+    <div class="section-title">Most-called functions</div>
+    ${d.freq.map(s => barRowCount(s, max)).join('')}
+    <div class="spacer"></div>
+    ${renderIntervalLoops(d)}
+    ${renderOvermindFlushes(d)}`;
+}
+
+function renderIntervalLoops(d) {
+  const loops = d.interval_loops.filter(l => l.has_hooks);
+  if (!loops.length) return '';
+  return `
+    <div class="section-title" style="color:var(--red)">⚠ Hooks inside intervalLoop</div>
+    <table><thead><tr><th>Duration</th><th>Hooks inside</th><th>Call chain</th></tr></thead><tbody>
+    ${loops.map(l => `<tr>
+      <td class="pill-red" style="display:inline-block;margin:0">${l.dur_ms}ms</td>
+      <td>${l.hooks.map(h => `<code style="color:#a5b4fc;font-size:0.72rem">${h}</code>`).join(', ')}</td>
+      <td style="color:var(--muted);font-size:0.7rem">${l.chain}</td>
+    </tr>`).join('')}
+    </tbody></table>`;
+}
+
+function renderOvermindFlushes(d) {
+  if (!d.overmind_flushes.length) return '';
+  return `
+    <div class="spacer"></div>
+    <div class="section-title">Overmind flushTree calls</div>
+    <table><thead><tr><th>Duration</th><th>Hooks triggered</th><th>Components</th></tr></thead><tbody>
+    ${d.overmind_flushes.map(f => `<tr>
+      <td>${f.dur_ms}ms</td>
+      <td>${f.hooks.map(h => `<span class="badge b-app">${h}</span>`).join(' ')}</td>
+      <td style="color:var(--muted)">${f.components.join(', ')}</td>
+    </tr>`).join('')}
+    </tbody></table>`;
+}
+
+// ── App Code tab ───────────────────────────────────────────────────────────
+function renderAppCode(d) {
+  const max = d.app_code[0]?.total_ms || 1;
+  document.getElementById('tab-app').innerHTML = `
+    <div class="section-title">App code only — non-RN / non-Native · >50ms total</div>
+    ${d.app_code.map(s => barRow(s, max, 'app')).join('')}
+    ${d.unmount_triggers.length ? `
+      <div class="spacer"></div>
+      <div class="section-title">Top commitPassiveUnmountOnFiber triggers</div>
+      <table><thead><tr><th>Component</th><th>Unmount contexts</th><th>Severity</th></tr></thead><tbody>
+      ${d.unmount_triggers.map(([name, cnt]) => `<tr>
+        <td>${name}</td><td>${cnt}×</td>
+        <td><span class="pill ${cnt > 50 ? 'pill-red' : cnt > 20 ? 'pill-amber' : 'pill-blue'}">${cnt > 50 ? 'CRITICAL' : cnt > 20 ? 'HIGH' : 'MEDIUM'}</span></td>
+      </tr>`).join('')}
+      </tbody></table>` : ''}`;
+}
+
+// ── Third-Party tab ────────────────────────────────────────────────────────
+function renderThirdParty(d) {
+  document.getElementById('tab-third').innerHTML = `
+    <div class="section-title">Third-party libraries >20ms total — flagged if >100ms or >30ms avg</div>
+    <table><thead><tr><th>Library</th><th>Function</th><th>Total ms</th><th>Calls</th><th>Avg ms</th><th>Status</th></tr></thead><tbody>
+    ${d.third_party.map(s => {
+      const flagged = s.total_ms > 100 || s.avg_ms > 30;
+      const status = flagged
+        ? `<span class="pill pill-red">FLAGGED</span>`
+        : `<span class="pill pill-blue">MONITOR</span>`;
+      return `<tr>
+        <td><span class="badge b-${s.badge}">${s.badge.toUpperCase()}</span> ${s.module || s.url}</td>
+        <td>${s.name}</td>
+        <td>${s.total_ms}</td>
+        <td>${s.count}</td>
+        <td class="${s.avg_ms > 30 ? 'gap-blocked' : ''}">${s.avg_ms}</td>
+        <td>${status}</td>
+      </tr>`;
+    }).join('')}
+    </tbody></table>`;
+}
+
+// ── Gaps tab ───────────────────────────────────────────────────────────────
+function renderGaps(d) {
+  document.getElementById('tab-gaps').innerHTML = `
+    <div class="section-title">JS Thread Gaps >100ms</div>
+    <table><thead><tr><th>Gap (ms)</th><th>Type</th><th>After</th><th>Next</th><th>File</th></tr></thead><tbody>
+    ${d.gaps.map(g => `<tr>
+      <td><strong>${g.gap_ms}</strong></td>
+      <td class="${g.classify === 'JS_BLOCKED' ? 'gap-blocked' : 'gap-native'}">${g.classify}</td>
+      <td>${g.after}</td>
+      <td>${g.next}</td>
+      <td style="color:var(--muted)">${g.next_file}</td>
+    </tr>`).join('')}
+    </tbody></table>
+    ${d.gaps.length === 0 ? '<p style="color:var(--muted);margin-top:16px">No gaps >100ms detected.</p>' : ''}`;
+}
+
+// ── Insights tab ───────────────────────────────────────────────────────────
+function renderInsights(d) {
+  const sevIcon = { critical: '🔴', warning: '🟡', info: '🔵' };
+  const sevLabel = { critical: 'CRITICAL', warning: 'HIGH', info: 'INFO' };
+  document.getElementById('tab-insights').innerHTML = `
+    <div class="insights-grid">
+    ${d.insights.map(ins => `
+      <div class="insight-card ${ins.severity}">
+        <div class="insight-sev">${sevIcon[ins.severity]} ${sevLabel[ins.severity]}</div>
+        <div class="insight-title">${ins.title}</div>
+        <div class="insight-body">${ins.body}</div>
+        <div class="insight-pills">
+          ${ins.pills.filter(Boolean).map(p => `<span class="insight-pill">${p}</span>`).join('')}
+        </div>
+      </div>`).join('')}
+    </div>`;
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+function ms(v) { return v + 'ms'; }
+
+function badgeHtml(badge) {
+  return `<span class="badge b-${badge}">${badge.toUpperCase()}</span>`;
+}
+
+function barRow(s, max, colorCls, metric = 'total') {
+  const val = metric === 'avg' ? s.avg_ms : s.total_ms;
+  const suffix = metric === 'avg' ? `${val}ms avg · ${s.count}×` : `${val}ms`;
+  const pct = Math.max(2, Math.round((val / max) * 100));
+  return `
+    <div class="bar-row">
+      <div class="bar-lbl">${s.name} ${badgeHtml(s.badge)}</div>
+      <div class="bar-wrap">
+        <div class="bar-fill bf-${colorCls}" style="width:${pct}%">${suffix}</div>
+      </div>
+    </div>`;
+}
+
+function barRowCount(s, max) {
+  const pct = Math.max(2, Math.round((s.count / max) * 100));
+  return `
+    <div class="bar-row">
+      <div class="bar-lbl">${s.name} ${badgeHtml(s.badge)}</div>
+      <div class="bar-wrap">
+        <div class="bar-fill bf-${s.badge}" style="width:${pct}%">${s.count} calls</div>
+      </div>
+    </div>`;
+}
+</script>
+</body>
+</html>
